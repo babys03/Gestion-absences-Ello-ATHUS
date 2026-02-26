@@ -343,7 +343,7 @@ async def root():
     return {"message": "API Gestion des Absences Scolaires"}
 
 @api_router.post("/classes", response_model=ClassResponse)
-async def create_class(class_data: ClassCreate):
+async def create_class(class_data: ClassCreate, current_user: dict = Depends(get_admin_user)):
     class_dict = class_data.dict()
     class_dict["created_at"] = datetime.utcnow()
     class_dict["student_count"] = 0
@@ -375,7 +375,7 @@ async def get_class(class_id: str):
     return ClassResponse(**serialize_doc(cls))
 
 @api_router.put("/classes/{class_id}", response_model=ClassResponse)
-async def update_class(class_id: str, class_data: ClassUpdate):
+async def update_class(class_id: str, class_data: ClassUpdate, current_user: dict = Depends(get_admin_user)):
     update_dict = {k: v for k, v in class_data.dict().items() if v is not None}
     if not update_dict:
         raise HTTPException(status_code=400, detail="Aucune donnée à mettre à jour")
