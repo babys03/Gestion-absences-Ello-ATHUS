@@ -1,5 +1,6 @@
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -9,10 +10,14 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Optional
 import uuid
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from bson import ObjectId
 import io
 import base64
+
+# Authentication
+from jose import JWTError, jwt
+from passlib.context import CryptContext
 
 # PDF and Excel exports
 from reportlab.lib import colors
@@ -27,6 +32,17 @@ import xlsxwriter
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
+# JWT Configuration
+SECRET_KEY = os.environ.get('SECRET_KEY', 'votre-cle-secrete-tres-longue-et-complexe-2024')
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_DAYS = 30
+
+# Password hashing
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+# Security
+security = HTTPBearer()
+
 # MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
@@ -38,12 +54,183 @@ app = FastAPI()
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
+# ==================== AUTH HELPERS ====================
+
+def verify_password(plain_password, hashed_password):
+    return pwd_context.verify(plain_password, hashed_password)
+
+def get_password_hash(password):
+    return pwd_context.hash(password)
+
+def create_access_token(data: dict):
+    to_encode = data.copy()
+    expire = datetime.utcnow() + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    token = credentials.credentials
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id: str = payload.get("sub")
+        if user_id is None:
+            raise HTTPException(status_code=401, detail="Token invalide")
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Token invalide")
+    
+    user = await db.users.find_one({"_id": ObjectId(user_id)})
+    if user is None:
+        raise HTTPException(status_code=401, detail="Utilisateur non trouvé")
+    return user
+
+async def get_admin_user(current_user: dict = Depends(get_current_user)):
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Accès réservé aux administrateurs")
+    return current_user
+
 # Helper function to convert ObjectId to string
 def serialize_doc(doc):
     if doc is None:
         return None
     doc["id"] = str(doc.pop("_id"))
     return doc
+
+# ==================== AUTH MODELS ====================
+
+class UserCreate(BaseModel):
+    email: str
+    password: str
+    name: str
+    role: str = "enseignant"  # "admin" or "enseignant"
+
+class UserLogin(BaseModel):
+    email: str
+    password: str
+
+class UserResponse(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+    created_at: datetime
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str
+    user: UserResponse
+
+# ==================== AUTH ENDPOINTS ====================
+
+@api_router.post("/auth/register", response_model=TokenResponse)
+async def register(user_data: UserCreate, current_user: dict = Depends(get_admin_user)):
+    """Créer un nouveau compte (admin seulement)"""
+    # Check if email exists
+    existing = await db.users.find_one({"email": user_data.email.lower()})
+    if existing:
+        raise HTTPException(status_code=400, detail="Cet email existe déjà")
+    
+    # Create user
+    user_dict = {
+        "email": user_data.email.lower(),
+        "password": get_password_hash(user_data.password),
+        "name": user_data.name,
+        "role": user_data.role,
+        "created_at": datetime.utcnow()
+    }
+    
+    result = await db.users.insert_one(user_dict)
+    user_id = str(result.inserted_id)
+    
+    # Create token
+    access_token = create_access_token(data={"sub": user_id})
+    
+    return TokenResponse(
+        access_token=access_token,
+        token_type="bearer",
+        user=UserResponse(
+            id=user_id,
+            email=user_dict["email"],
+            name=user_dict["name"],
+            role=user_dict["role"],
+            created_at=user_dict["created_at"]
+        )
+    )
+
+@api_router.post("/auth/login", response_model=TokenResponse)
+async def login(user_data: UserLogin):
+    """Se connecter"""
+    user = await db.users.find_one({"email": user_data.email.lower()})
+    if not user or not verify_password(user_data.password, user["password"]):
+        raise HTTPException(status_code=401, detail="Email ou mot de passe incorrect")
+    
+    user_id = str(user["_id"])
+    access_token = create_access_token(data={"sub": user_id})
+    
+    return TokenResponse(
+        access_token=access_token,
+        token_type="bearer",
+        user=UserResponse(
+            id=user_id,
+            email=user["email"],
+            name=user["name"],
+            role=user["role"],
+            created_at=user["created_at"]
+        )
+    )
+
+@api_router.get("/auth/me", response_model=UserResponse)
+async def get_me(current_user: dict = Depends(get_current_user)):
+    """Obtenir le profil de l'utilisateur connecté"""
+    return UserResponse(
+        id=str(current_user["_id"]),
+        email=current_user["email"],
+        name=current_user["name"],
+        role=current_user["role"],
+        created_at=current_user["created_at"]
+    )
+
+@api_router.get("/auth/users", response_model=List[UserResponse])
+async def get_users(current_user: dict = Depends(get_admin_user)):
+    """Liste des utilisateurs (admin seulement)"""
+    users = await db.users.find().to_list(100)
+    return [
+        UserResponse(
+            id=str(u["_id"]),
+            email=u["email"],
+            name=u["name"],
+            role=u["role"],
+            created_at=u["created_at"]
+        )
+        for u in users
+    ]
+
+@api_router.delete("/auth/users/{user_id}")
+async def delete_user(user_id: str, current_user: dict = Depends(get_admin_user)):
+    """Supprimer un utilisateur (admin seulement)"""
+    if str(current_user["_id"]) == user_id:
+        raise HTTPException(status_code=400, detail="Vous ne pouvez pas supprimer votre propre compte")
+    
+    result = await db.users.delete_one({"_id": ObjectId(user_id)})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Utilisateur non trouvé")
+    return {"message": "Utilisateur supprimé"}
+
+@api_router.post("/auth/setup")
+async def setup_admin():
+    """Créer le compte admin par défaut (première fois seulement)"""
+    existing = await db.users.find_one({"email": "admin@ecole.fr"})
+    if existing:
+        return {"message": "Le compte admin existe déjà", "email": "admin@ecole.fr"}
+    
+    admin = {
+        "email": "admin@ecole.fr",
+        "password": get_password_hash("Admin123!"),
+        "name": "Administrateur",
+        "role": "admin",
+        "created_at": datetime.utcnow()
+    }
+    await db.users.insert_one(admin)
+    return {"message": "Compte admin créé", "email": "admin@ecole.fr", "password": "Admin123!"}
 
 # ==================== MODELS ====================
 
