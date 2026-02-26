@@ -238,16 +238,23 @@ async def setup_admin():
 class ClassCreate(BaseModel):
     name: str
     level: str  # e.g., "6ème", "5ème", "4ème", "3ème"
+    local: Optional[str] = None  # Salle de classe
     description: Optional[str] = None
 
 class ClassUpdate(BaseModel):
     name: Optional[str] = None
     level: Optional[str] = None
+    local: Optional[str] = None
     description: Optional[str] = None
 
 class ClassResponse(BaseModel):
     id: str
     name: str
+    level: str
+    local: Optional[str] = None
+    description: Optional[str] = None
+    student_count: int = 0
+    created_at: datetime
     level: str
     description: Optional[str] = None
     student_count: int = 0
