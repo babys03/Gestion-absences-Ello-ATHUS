@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -12,9 +12,11 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
+import { useAuth } from '../contexts/AuthContext';
 
 const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -22,22 +24,24 @@ interface ClassItem {
   id: string;
   name: string;
   level: string;
+  local?: string;
   description?: string;
   student_count: number;
 }
 
-const LEVELS = ['6ème', '5ème', '4ème', '3ème', '2nde', '1ère', 'Terminale'];
+const LEVELS = ['6ème', '5ème', '4ème', '3ème', '2nde', '1ère', 'Terminale', 'Autre'];
 
 export default function ClassesScreen() {
+  const { token, isAdmin } = useAuth();
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingClass, setEditingClass] = useState<ClassItem | null>(null);
   
-  // Form state
   const [name, setName] = useState('');
   const [level, setLevel] = useState('6ème');
+  const [local, setLocal] = useState('');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -49,7 +53,7 @@ export default function ClassesScreen() {
         setClasses(data);
       }
     } catch (error) {
-      console.error('Erreur lors du chargement des classes:', error);
+      console.error('Erreur:', error);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -72,11 +76,13 @@ export default function ClassesScreen() {
       setEditingClass(classItem);
       setName(classItem.name);
       setLevel(classItem.level);
+      setLocal(classItem.local || '');
       setDescription(classItem.description || '');
     } else {
       setEditingClass(null);
       setName('');
       setLevel('6ème');
+      setLocal('');
       setDescription('');
     }
     setModalVisible(true);
@@ -85,9 +91,6 @@ export default function ClassesScreen() {
   const closeModal = () => {
     setModalVisible(false);
     setEditingClass(null);
-    setName('');
-    setLevel('6ème');
-    setDescription('');
   };
 
   const handleSubmit = async () => {
@@ -104,8 +107,16 @@ export default function ClassesScreen() {
       
       const response = await fetch(url, {
         method: editingClass ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, level, description: description || null }),
+        headers: { 
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({ 
+          name, 
+          level, 
+          local: local || null,
+          description: description || null 
+        }),
       });
 
       if (response.ok) {
@@ -116,7 +127,7 @@ export default function ClassesScreen() {
         Alert.alert('Erreur', error.detail || 'Une erreur est survenue');
       }
     } catch (error) {
-      Alert.alert('Erreur', 'Impossible de sauvegarder la classe');
+      Alert.alert('Erreur', 'Impossible de sauvegarder');
     } finally {
       setSubmitting(false);
     }
@@ -124,13 +135,13 @@ export default function ClassesScreen() {
 
   const handleDelete = (classItem: ClassItem) => {
     if (classItem.student_count > 0) {
-      Alert.alert('Erreur', 'Impossible de supprimer une classe avec des élèves');
+      Alert.alert('Erreur', 'Supprimez d\'abord les élèves de cette classe');
       return;
     }
 
     Alert.alert(
-      'Confirmer la suppression',
-      `Voulez-vous vraiment supprimer la classe "${classItem.name}" ?`,
+      'Supprimer',
+      `Supprimer la classe "${classItem.name}" ?`,
       [
         { text: 'Annuler', style: 'cancel' },
         {
@@ -140,15 +151,15 @@ export default function ClassesScreen() {
             try {
               const response = await fetch(`${API_URL}/api/classes/${classItem.id}`, {
                 method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` },
               });
               if (response.ok) {
                 fetchClasses();
               } else {
-                const error = await response.json();
-                Alert.alert('Erreur', error.detail || 'Une erreur est survenue');
+                Alert.alert('Erreur', 'Impossible de supprimer');
               }
             } catch (error) {
-              Alert.alert('Erreur', 'Impossible de supprimer la classe');
+              Alert.alert('Erreur', 'Impossible de supprimer');
             }
           },
         },
@@ -157,39 +168,39 @@ export default function ClassesScreen() {
   };
 
   const renderClassItem = ({ item }: { item: ClassItem }) => (
-    <View style={styles.classCard}>
-      <View style={styles.classInfo}>
-        <View style={styles.classIcon}>
+    <View style={styles.card}>
+      <View style={styles.cardHeader}>
+        <View style={styles.cardIcon}>
           <Ionicons name="school" size={24} color="#3B82F6" />
         </View>
-        <View style={styles.classDetails}>
-          <Text style={styles.className}>{item.name}</Text>
-          <Text style={styles.classLevel}>{item.level}</Text>
-          {item.description ? (
-            <Text style={styles.classDescription}>{item.description}</Text>
-          ) : null}
+        <View style={styles.cardInfo}>
+          <Text style={styles.cardTitle}>{item.name}</Text>
+          <Text style={styles.cardSubtitle}>{item.level}</Text>
+          {item.local && (
+            <View style={styles.localBadge}>
+              <Ionicons name="location" size={12} color="#6B7280" />
+              <Text style={styles.localText}>{item.local}</Text>
+            </View>
+          )}
+        </View>
+        <View style={styles.studentBadge}>
+          <Text style={styles.studentCount}>{item.student_count}</Text>
+          <Text style={styles.studentLabel}>élèves</Text>
         </View>
       </View>
-      <View style={styles.classActions}>
-        <View style={styles.studentCount}>
-          <Ionicons name="people" size={16} color="#6B7280" />
-          <Text style={styles.studentCountText}>{item.student_count}</Text>
-        </View>
-        <View style={styles.actionButtons}>
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={() => openModal(item)}
-          >
-            <Ionicons name="pencil" size={20} color="#3B82F6" />
+      
+      {isAdmin && (
+        <View style={styles.cardActions}>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => openModal(item)}>
+            <Ionicons name="pencil" size={18} color="#3B82F6" />
+            <Text style={styles.actionBtnText}>Modifier</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={() => handleDelete(item)}
-          >
-            <Ionicons name="trash" size={20} color="#EF4444" />
+          <TouchableOpacity style={[styles.actionBtn, styles.deleteBtn]} onPress={() => handleDelete(item)}>
+            <Ionicons name="trash" size={18} color="#EF4444" />
+            <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Supprimer</Text>
           </TouchableOpacity>
         </View>
-      </View>
+      )}
     </View>
   );
 
@@ -197,7 +208,6 @@ export default function ClassesScreen() {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#3B82F6" />
-        <Text style={styles.loadingText}>Chargement des classes...</Text>
       </View>
     );
   }
@@ -208,107 +218,86 @@ export default function ClassesScreen() {
         data={classes}
         keyExtractor={(item) => item.id}
         renderItem={renderClassItem}
-        contentContainerStyle={styles.listContainer}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }
+        contentContainerStyle={styles.list}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         ListEmptyComponent={
-          <View style={styles.emptyContainer}>
+          <View style={styles.empty}>
             <Ionicons name="school-outline" size={64} color="#D1D5DB" />
             <Text style={styles.emptyText}>Aucune classe</Text>
-            <Text style={styles.emptySubtext}>Créez votre première classe</Text>
           </View>
         }
       />
 
-      {/* Add Button */}
-      <TouchableOpacity style={styles.fab} onPress={() => openModal()}>
-        <Ionicons name="add" size={28} color="#FFFFFF" />
-      </TouchableOpacity>
+      {isAdmin && (
+        <TouchableOpacity style={styles.fab} onPress={() => openModal()}>
+          <Ionicons name="add" size={28} color="#FFFFFF" />
+        </TouchableOpacity>
+      )}
 
-      {/* Modal */}
-      <Modal
-        visible={modalVisible}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={closeModal}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
+      <Modal visible={modalVisible} animationType="slide" transparent>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {editingClass ? 'Modifier la classe' : 'Nouvelle classe'}
-              </Text>
+              <Text style={styles.modalTitle}>{editingClass ? 'Modifier' : 'Nouvelle classe'}</Text>
               <TouchableOpacity onPress={closeModal}>
                 <Ionicons name="close" size={24} color="#6B7280" />
               </TouchableOpacity>
             </View>
 
-            <View style={styles.formGroup}>
-              <Text style={styles.label}>Nom de la classe *</Text>
+            <ScrollView>
+              <Text style={styles.label}>Nom *</Text>
               <TextInput
                 style={styles.input}
                 value={name}
                 onChangeText={setName}
                 placeholder="Ex: 6ème A"
-                placeholderTextColor="#9CA3AF"
               />
-            </View>
 
-            <View style={styles.formGroup}>
               <Text style={styles.label}>Niveau *</Text>
-              <View style={styles.levelPicker}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.levelScroll}>
                 {LEVELS.map((lvl) => (
                   <TouchableOpacity
                     key={lvl}
-                    style={[
-                      styles.levelOption,
-                      level === lvl && styles.levelOptionSelected,
-                    ]}
+                    style={[styles.levelChip, level === lvl && styles.levelChipSelected]}
                     onPress={() => setLevel(lvl)}
                   >
-                    <Text
-                      style={[
-                        styles.levelOptionText,
-                        level === lvl && styles.levelOptionTextSelected,
-                      ]}
-                    >
+                    <Text style={[styles.levelChipText, level === lvl && styles.levelChipTextSelected]}>
                       {lvl}
                     </Text>
                   </TouchableOpacity>
                 ))}
-              </View>
-            </View>
+              </ScrollView>
 
-            <View style={styles.formGroup}>
-              <Text style={styles.label}>Description (optionnel)</Text>
+              <Text style={styles.label}>Local / Salle</Text>
+              <TextInput
+                style={styles.input}
+                value={local}
+                onChangeText={setLocal}
+                placeholder="Ex: Salle 101, Bâtiment A"
+              />
+
+              <Text style={styles.label}>Description</Text>
               <TextInput
                 style={[styles.input, styles.textArea]}
                 value={description}
                 onChangeText={setDescription}
-                placeholder="Description de la classe"
-                placeholderTextColor="#9CA3AF"
+                placeholder="Description (optionnel)"
                 multiline
                 numberOfLines={3}
               />
-            </View>
 
-            <TouchableOpacity
-              style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
-              onPress={handleSubmit}
-              disabled={submitting}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.submitButtonText}>
-                  {editingClass ? 'Modifier' : 'Créer'}
-                </Text>
-              )}
-            </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
+                onPress={handleSubmit}
+                disabled={submitting}
+              >
+                {submitting ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.submitBtnText}>{editingClass ? 'Modifier' : 'Créer'}</Text>
+                )}
+              </TouchableOpacity>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -317,112 +306,70 @@ export default function ClassesScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F3F4F6',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F3F4F6',
-  },
-  loadingText: {
-    marginTop: 10,
-    color: '#6B7280',
-    fontSize: 16,
-  },
-  listContainer: {
-    padding: 16,
-    paddingBottom: 100,
-  },
-  classCard: {
+  container: { flex: 1, backgroundColor: '#F3F4F6' },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  list: { padding: 16, paddingBottom: 100 },
+  card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
+    elevation: 2,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.1,
     shadowRadius: 2,
-    elevation: 2,
   },
-  classInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  classIcon: {
+  cardHeader: { flexDirection: 'row', alignItems: 'center' },
+  cardIcon: {
     width: 48,
     height: 48,
-    borderRadius: 24,
+    borderRadius: 12,
     backgroundColor: '#EBF5FF',
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 12,
   },
-  classDetails: {
-    flex: 1,
-  },
-  className: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#1F2937',
-  },
-  classLevel: {
-    fontSize: 14,
-    color: '#3B82F6',
-    marginTop: 2,
-  },
-  classDescription: {
-    fontSize: 13,
-    color: '#6B7280',
-    marginTop: 4,
-  },
-  classActions: {
+  cardInfo: { flex: 1 },
+  cardTitle: { fontSize: 18, fontWeight: '600', color: '#1F2937' },
+  cardSubtitle: { fontSize: 14, color: '#3B82F6', marginTop: 2 },
+  localBadge: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    marginTop: 4,
+    gap: 4,
+  },
+  localText: { fontSize: 12, color: '#6B7280' },
+  studentBadge: {
+    backgroundColor: '#F3F4F6',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  studentCount: { fontSize: 20, fontWeight: 'bold', color: '#1F2937' },
+  studentLabel: { fontSize: 11, color: '#6B7280' },
+  cardActions: {
+    flexDirection: 'row',
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: '#F3F4F6',
+    gap: 12,
   },
-  studentCount: {
+  actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: '#EBF5FF',
   },
-  studentCountText: {
-    fontSize: 14,
-    color: '#6B7280',
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  actionButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#F3F4F6',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    paddingVertical: 60,
-  },
-  emptyText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#6B7280',
-    marginTop: 16,
-  },
-  emptySubtext: {
-    fontSize: 14,
-    color: '#9CA3AF',
-    marginTop: 4,
-  },
+  deleteBtn: { backgroundColor: '#FEE2E2' },
+  actionBtnText: { fontSize: 14, color: '#3B82F6', fontWeight: '500' },
+  empty: { alignItems: 'center', paddingVertical: 60 },
+  emptyText: { fontSize: 16, color: '#6B7280', marginTop: 16 },
   fab: {
     position: 'absolute',
     right: 20,
@@ -433,15 +380,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#3B82F6',
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#3B82F6',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
     elevation: 8,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'flex-end',
   },
   modalContent: {
@@ -449,79 +392,44 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
-    maxHeight: '90%',
+    maxHeight: '85%',
   },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 24,
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#1F2937',
-  },
-  formGroup: {
     marginBottom: 20,
   },
-  label: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#374151',
-    marginBottom: 8,
-  },
+  modalTitle: { fontSize: 20, fontWeight: '600', color: '#1F2937' },
+  label: { fontSize: 14, fontWeight: '500', color: '#374151', marginBottom: 8, marginTop: 12 },
   input: {
     borderWidth: 1,
     borderColor: '#E5E7EB',
-    borderRadius: 12,
-    padding: 14,
+    borderRadius: 10,
+    padding: 12,
     fontSize: 16,
-    color: '#1F2937',
     backgroundColor: '#F9FAFB',
   },
-  textArea: {
-    height: 80,
-    textAlignVertical: 'top',
-  },
-  levelPicker: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  levelOption: {
+  textArea: { height: 80, textAlignVertical: 'top' },
+  levelScroll: { marginBottom: 8 },
+  levelChip: {
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 8,
     borderRadius: 20,
     backgroundColor: '#F3F4F6',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+    marginRight: 8,
   },
-  levelOptionSelected: {
-    backgroundColor: '#3B82F6',
-    borderColor: '#3B82F6',
-  },
-  levelOptionText: {
-    fontSize: 14,
-    color: '#6B7280',
-  },
-  levelOptionTextSelected: {
-    color: '#FFFFFF',
-    fontWeight: '500',
-  },
-  submitButton: {
+  levelChipSelected: { backgroundColor: '#3B82F6' },
+  levelChipText: { fontSize: 14, color: '#6B7280' },
+  levelChipTextSelected: { color: '#FFFFFF', fontWeight: '500' },
+  submitBtn: {
     backgroundColor: '#3B82F6',
     borderRadius: 12,
     padding: 16,
     alignItems: 'center',
-    marginTop: 8,
+    marginTop: 20,
+    marginBottom: 20,
   },
-  submitButtonDisabled: {
-    opacity: 0.7,
-  },
-  submitButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '600',
-  },
+  submitBtnDisabled: { opacity: 0.7 },
+  submitBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
 });
